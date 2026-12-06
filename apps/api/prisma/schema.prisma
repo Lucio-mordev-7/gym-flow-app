@@ -1,0 +1,157 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MemberStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+}
+
+// Cada gimnasio es un "tenant": casi todas las tablas llevan gymId.
+model Gym {
+  id        String   @id @default(uuid())
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  users         User[]
+  roles         Role[]
+  members       Member[]
+  plans         MembershipPlan[]
+  subscriptions Subscription[]
+  transactions  Transaction[]
+
+  @@map("gyms")
+}
+
+// Quien inicia sesión: el dueño o un empleado.
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  fullName     String   @map("full_name")
+  isOwner      Boolean  @default(false) @map("is_owner")
+  gymId        String   @map("gym_id")
+  roleId       String   @map("role_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  gym           Gym            @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  role          Role           @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  refreshTokens RefreshToken[]
+
+  @@index([gymId])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique @map("token_hash")
+  userId    String    @map("user_id")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// Los roles los crea cada gimnasio; los permisos salen de @gym-flow/shared.
+model Role {
+  id          String   @id @default(uuid())
+  name        String
+  permissions String[]
+  gymId       String   @map("gym_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  gym   Gym    @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  users User[]
+
+  @@unique([gymId, name])
+  @@map("roles")
+}
+
+// El socio del gimnasio (no necesariamente tiene login).
+model Member {
+  id        String       @id @default(uuid())
+  fullName  String       @map("full_name")
+  email     String?
+  phone     String?
+  status    MemberStatus @default(ACTIVE)
+  gymId     String       @map("gym_id")
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+
+  gym           Gym            @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  subscriptions Subscription[]
+
+  @@unique([gymId, email])
+  @@index([gymId, status])
+  @@map("members")
+}
+
+model MembershipPlan {
+  id           String   @id @default(uuid())
+  name         String
+  priceCents   Int      @map("price_cents")
+  durationDays Int      @map("duration_days")
+  isActive     Boolean  @default(true) @map("is_active")
+  gymId        String   @map("gym_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  gym           Gym            @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  subscriptions Subscription[]
+
+  @@unique([gymId, name])
+  @@map("membership_plans")
+}
+
+model Subscription {
+  id        String   @id @default(uuid())
+  memberId  String   @map("member_id")
+  planId    String   @map("plan_id")
+  gymId     String   @map("gym_id")
+  startsAt  DateTime @map("starts_at")
+  endsAt    DateTime @map("ends_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  gym    Gym            @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  member Member         @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  plan   MembershipPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+
+  @@index([memberId])
+  @@index([gymId, endsAt])
+  @@map("subscriptions")
+}
+
+// El dinero siempre se guarda en centavos, como entero.
+model Transaction {
+  id          String          @id @default(uuid())
+  type        TransactionType
+  amountCents Int             @map("amount_cents")
+  description String
+  category    String?
+  date        DateTime
+  gymId       String          @map("gym_id")
+  createdAt   DateTime        @default(now()) @map("created_at")
+
+  gym Gym @relation(fields: [gymId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, date])
+  @@map("transactions")
+}
